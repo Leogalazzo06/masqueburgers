@@ -1,4 +1,4 @@
-const CACHE_NAME = 'admin1';
+const CACHE_NAME = 'admin1.0';
 const urlsToCache = [
   './',
   './login.html',
