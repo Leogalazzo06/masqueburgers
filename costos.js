@@ -122,6 +122,7 @@ function renderMaterias() {
             </div>
         </div>`;
     }).join("");
+    window.filtrarInsumos?.(); // que la búsqueda se mantenga al actualizarse la lista
 }
 
 // --- BUSCADOR DE INSUMOS ---
@@ -148,6 +149,14 @@ window.filtrarInsumos = function() {
 };
 
 
+// Filtra una lista por nombre según lo escrito en su buscador (sin distinguir tildes)
+function filtrarPorNombre(lista, inputId) {
+    const limpiar = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const q = limpiar(document.getElementById(inputId)?.value);
+    return lista.filter(x => limpiar(x.nombre).includes(q));
+}
+const SIN_RESULTADOS = '<div class="cost-empty"><i class="fas fa-search"></i><p style="margin:0;font-size:14px;">No hay resultados para esa búsqueda.</p></div>';
+
 function renderPreparaciones() {
     const grid = document.getElementById("grid-preparaciones");
     if (!grid) return;
@@ -155,7 +164,7 @@ function renderPreparaciones() {
         grid.innerHTML = `<div class="cost-empty"><i class="fas fa-mortar-pestle"></i><p style="font-weight:700;margin:0 0 4px;font-size:15px;">Sin preparaciones</p><p style="font-size:13px;margin:0;">Creá recetas intermedias para reutilizar en el menú.</p></div>`;
         return;
     }
-    grid.innerHTML = preparaciones.map(p => {
+    grid.innerHTML = filtrarPorNombre(preparaciones, 'buscar-preparacion').map(p => {
         const cxu = getCostoUnitarioPreparacion(p.id);
         return `<div class="cost-card">
             <span style="width:44px;height:44px;border-radius:12px;background:#f5f3ff;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
@@ -174,8 +183,12 @@ function renderPreparaciones() {
                 <button onclick="borrarDoc('preparaciones','${p.id}')" style="background:#fff0f0;border:none;cursor:pointer;width:28px;height:28px;border-radius:7px;color:#f87171;font-size:11px;display:flex;align-items:center;justify-content:center;" title="Eliminar"><i class="fas fa-trash"></i></button>
             </div>
         </div>`;
-    }).join("");
+    }).join(""); 
+    if (!grid.innerHTML) grid.innerHTML = SIN_RESULTADOS;
 }
+
+window.renderPreparaciones = renderPreparaciones;
+window.renderProductos = () => renderProductos();
 
 function renderProductos() {
     const grid = document.getElementById("grid-productos");
@@ -184,7 +197,7 @@ function renderProductos() {
         grid.innerHTML = `<div class="cost-empty"><i class="fas fa-receipt"></i><p style="font-weight:700;margin:0 0 4px;font-size:15px;">Sin productos</p><p style="font-size:13px;margin:0;">Definí los ítems del menú con su costo y precio de venta.</p></div>`;
         return;
     }
-    grid.innerHTML = productos.map(p => {
+    grid.innerHTML = filtrarPorNombre(productos, 'buscar-producto').map(p => {
         const costoTotal = getCostoTotalProducto(p.id);
         const precioVenta = p.precioVenta || 0;
         const ganancia = precioVenta - costoTotal;
@@ -239,7 +252,8 @@ function renderProductos() {
             ${bloquePrec}
             ${bloqueStats}
         </div>`;
-    }).join("");
+    }).join(""); 
+    if (!grid.innerHTML) grid.innerHTML = SIN_RESULTADOS;
 }
 
 // --- EDICIÓN Y CREACIÓN DE MATERIAS PRIMAS ---
@@ -256,7 +270,7 @@ window.editarMateria = (id) => {
     document.getElementById('mat-nombre').value = m.nombre;
     document.getElementById('mat-unidad').value = m.unidad;
     document.getElementById('mat-cantidad').value = m.cantidad;
-    document.getElementById('mat-precio').value = m.precio;
+    document.getElementById('mat-precio').value = window.escribirImporte(m.precio);
     document.getElementById('modal-materia').classList.remove('hidden');
 };
 
@@ -267,8 +281,9 @@ document.getElementById('form-materia').onsubmit = withSubmitGuardC('form-materi
         nombre: document.getElementById('mat-nombre').value,
         unidad: document.getElementById('mat-unidad').value,
         cantidad: parseFloat(document.getElementById('mat-cantidad').value),
-        precio: parseFloat(document.getElementById('mat-precio').value)
+        precio: window.leerImporte(document.getElementById('mat-precio').value)
     };
+    if (!(payload.precio >= 0)) return window.showToast('Revisá el precio ingresado', 'error');
 
     if (id) {
         // Calcular impacto en hamburguesas ANTES de guardar
@@ -390,7 +405,7 @@ window.editarReceta = (id, modo) => {
         const divPrecio = document.getElementById('div-precio-venta');
         if (divPrecio) {
             divPrecio.classList.remove('hidden');
-            document.getElementById('receta-precio-venta').value = item.precioVenta || '';
+            document.getElementById('receta-precio-venta').value = item.precioVenta ? window.escribirImporte(item.precioVenta) : '';
         }
     }
 
@@ -650,7 +665,8 @@ document.getElementById('form-receta').onsubmit = withSubmitGuardC('form-receta'
     } else {
         // Guardar precio de venta
         const precioRaw = document.getElementById('receta-precio-venta').value;
-        payload.precioVenta = precioRaw ? parseFloat(precioRaw) : 0;
+        payload.precioVenta = precioRaw ? window.leerImporte(precioRaw) : 0;
+        if (Number.isNaN(payload.precioVenta)) return window.showToast('Revisá el precio de venta', 'error');
         if(id) await updateDoc(doc(window.db, "productos", id), payload);
         else await addDoc(collection(window.db, "productos"), payload);
     }
@@ -672,7 +688,7 @@ window.borrarDoc = async (coleccion, id) => {
 };
 
 window.actualizarGananciaEnVivo = function() {
-    const precioInput = parseFloat(document.getElementById('receta-precio-venta')?.value || 0);
+    const precioInput = window.leerImporte(document.getElementById('receta-precio-venta')?.value || 0) || 0;
     const costoStr = document.getElementById('costo-en-vivo')?.innerText || '$0';
     // Parsear el costo del display (ej: "$1.234,50" → 1234.50)
     const costoNum = parseFloat(costoStr.replace('$','').replace(/\./g,'').replace(',','.')) || 0;
