@@ -454,6 +454,7 @@
                             + Nuevo proveedor
                         </button>
                     </div>
+<input type="search" id="buscar-proveedor" oninput="updateProveedoresGrid()" placeholder="Buscar proveedor por nombre, rubro o teléfono..." aria-label="Buscar proveedor por nombre, rubro o teléfono..." autocomplete="off" class="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500" style="margin-bottom:12px;">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6" id="grid-proveedores"><div class="skeleton-card"><div class="skeleton h-5 w-32 mb-2"></div><div class="skeleton h-3 w-20 mb-3"></div><div class="skeleton h-3 w-24"></div></div><div class="skeleton-card"><div class="skeleton h-5 w-32 mb-2"></div><div class="skeleton h-3 w-20 mb-3"></div><div class="skeleton h-3 w-24"></div></div><div class="skeleton-card"><div class="skeleton h-5 w-32 mb-2"></div><div class="skeleton h-3 w-20 mb-3"></div><div class="skeleton h-3 w-24"></div></div></div>
                 </section>
 
@@ -464,13 +465,14 @@
                             + Nueva boleta
                         </button>
                     </div>
+                    <input type="search" id="buscar-boleta" oninput="updateBoletasTable()" placeholder="Buscar boleta por proveedor, detalle o categoría..." aria-label="Buscar boleta por proveedor, detalle o categoría..." autocomplete="off" class="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500" style="margin-bottom:12px;">
                     <div class="flex gap-2 p-1.5 bg-slate-200 w-fit rounded-lg border border-slate-300">
                         <button onclick="setFilter('todos')" id="filter-todos" class="filter-btn px-4 py-1.5 rounded-md text-xs font-bold transition active-filter">TODOS</button>
                         <button onclick="setFilter('pendiente')" id="filter-pendiente" class="filter-btn px-4 py-1.5 rounded-md text-xs font-bold transition text-slate-600">PENDIENTES</button>
                         <button onclick="setFilter('vencido')" id="filter-vencido" class="filter-btn px-4 py-1.5 rounded-md text-xs font-bold transition text-slate-600">VENCIDOS</button>
                         <button onclick="setFilter('pagado')" id="filter-pagado" class="filter-btn px-4 py-1.5 rounded-md text-xs font-bold transition text-slate-600">PAGADOS</button>
                     </div>
-                    <div class="bg-white rounded-lg shadow-sm overflow-hidden border">
+                    <div class="bg-white rounded-lg shadow-sm overflow-x-auto border">
                         <table class="w-full text-left text-sm">
                             <thead class="bg-slate-50 border-b font-bold text-slate-500 uppercase text-[11px]">
                                 <tr>
@@ -487,22 +489,21 @@
                     </div>
                 </section>
 <section id="sec-ventas" class="hidden space-y-8">
-    <!-- Banner cuenta regresiva del día operativo -->
-    <div id="banner-cierre-dia" class="flex items-center gap-3 px-5 py-3 rounded-xl border text-sm font-semibold shadow-sm transition-all duration-300"></div>
-
     <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 bg-white p-6 rounded-xl border shadow-sm">
         <div>
             <h3 class="text-xl font-bold text-slate-700">Cierre de caja</h3>
-            <p class="text-sm text-slate-500">Registra el total de ventas del día de hoy.</p>
+            <p class="text-sm text-slate-500">Elegí la fecha y cargá el total vendido ese día.</p>
         </div>
         <div class="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
+            <input type="date" id="venta-fecha" aria-label="Fecha de la caja" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition">
             <div class="relative flex-1">
                 <span class="absolute left-3 top-2.5 text-slate-400 font-bold">$</span>
-                <input type="number" id="venta-monto" step="0.01" placeholder="0.00" class="w-full pl-8 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition">
+                <input type="text" inputmode="decimal" id="venta-monto" placeholder="0" class="w-full pl-8 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition">
             </div>
             <button id="btn-cerrar-caja" class="bg-blue-600 text-white px-6 py-2 rounded-lg font-bold shadow-lg hover:bg-blue-700 transition flex items-center justify-center gap-2">
-                <i class="fas fa-save"></i> Cerrar caja
+                <i class="fas fa-save"></i> <span id="btn-cerrar-texto">Cerrar caja</span>
             </button>
+            <button id="btn-cancelar-venta" type="button" onclick="limpiarCaja()" class="hidden bg-slate-100 text-slate-600 px-4 py-2 rounded-lg font-bold hover:bg-slate-200 transition">Cancelar</button>
         </div>
     </div>
 
@@ -550,7 +551,7 @@
             </button>
         </div>
     </div>
-    <div class="bg-white rounded-lg shadow-sm border overflow-hidden">
+    <div class="bg-white rounded-lg shadow-sm border overflow-x-auto">
         <table class="w-full text-left">
             <thead class="bg-slate-50 border-b text-xs font-bold text-slate-500 uppercase">
                 <tr>
@@ -558,7 +559,7 @@
                     <th class="p-4">Boletas</th>
                     <th class="p-4 text-green-600">Total ventas</th>
                     <th class="p-4 text-red-600">Total gastos</th>
-                    <th class="p-4 text-right">Estado</th>
+                    <th class="p-4 text-right">Detalle</th>
                 </tr>
             </thead>
             <tbody id="table-historial" class="divide-y divide-slate-100"><tr><td class="p-4"><div class="skeleton h-4 w-28 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-12 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-16 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-14 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-10 rounded"></div></td></tr><tr><td class="p-4"><div class="skeleton h-4 w-28 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-12 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-16 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-14 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-10 rounded"></div></td></tr><tr><td class="p-4"><div class="skeleton h-4 w-28 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-12 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-16 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-14 rounded"></div></td><td class="p-4"><div class="skeleton h-4 w-10 rounded"></div></td></tr></tbody>
@@ -669,6 +670,7 @@
                 <i class="fas fa-plus" style="font-size:11px;"></i> Nueva preparación
             </button>
         </div>
+<input type="search" id="buscar-preparacion" oninput="renderPreparaciones()" placeholder="Buscar preparación..." aria-label="Buscar preparación..." autocomplete="off" class="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500" style="margin-bottom:12px;">
         <div id="grid-preparaciones" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;"><div class="skeleton-card" style="display:flex;align-items:center;gap:12px;">
             <span style="width:44px;height:44px;border-radius:12px;background:#f5f3ff;flex-shrink:0;"></span>
             <div style="flex:1;">
@@ -697,6 +699,7 @@
                 <i class="fas fa-plus" style="font-size:11px;"></i> Nuevo producto
             </button>
         </div>
+<input type="search" id="buscar-producto" oninput="renderProductos()" placeholder="Buscar producto..." aria-label="Buscar producto..." autocomplete="off" class="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500" style="margin-bottom:12px;">
         <div id="grid-productos" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;"><div class="skeleton-card" style="display:flex;align-items:center;gap:12px;">
             <span style="width:44px;height:44px;border-radius:12px;background:#ecfdf5;flex-shrink:0;"></span>
             <div style="flex:1;">
@@ -719,7 +722,7 @@
             <h2 class="text-xl font-bold mb-2">Valor de la hora extra</h2>
             <p class="text-xs text-slate-500 mb-6">Se aplica a todos los empleados.</p>
             <form id="form-hora-extra" class="space-y-4">
-                <input id="valor-hora-extra" type="number" step="0.01" min="0" placeholder="Monto de 1 hora $" class="w-full p-3 border rounded-lg outline-none focus:border-green-500" required>
+                <input id="valor-hora-extra" type="text" inputmode="decimal" placeholder="Monto de 1 hora $" class="w-full p-3 border rounded-lg outline-none focus:border-green-500" required>
                 <div class="flex gap-2 pt-2">
                     <button type="button" onclick="closeModal('modal-hora-extra')" class="flex-1 bg-slate-100 p-3 rounded-lg font-bold text-slate-600">Cancelar</button>
                     <button type="submit" class="flex-1 bg-green-600 text-white p-3 rounded-lg font-bold">Guardar</button>
@@ -750,7 +753,7 @@
     <div class="grid grid-cols-2 gap-3">
         <input id="emp-nombre" type="text" placeholder="Nombre" class="col-span-2 w-full p-3 border rounded-lg outline-none focus:border-blue-500" required>
         <input id="emp-puesto" type="text" placeholder="Puesto" class="w-full p-3 border rounded-lg outline-none focus:border-blue-500" required>
-        <input id="emp-sueldo" type="number" step="0.01" placeholder="Sueldo por día $" class="w-full p-3 border rounded-lg outline-none focus:border-blue-500" required>
+        <input id="emp-sueldo" type="text" inputmode="decimal" placeholder="Sueldo por día $" class="w-full p-3 border rounded-lg outline-none focus:border-blue-500" required>
         <div>
             <label class="text-[10px] font-bold text-slate-500 uppercase">Horas extra pendientes (total, incluye las de la grilla)</label>
             <input id="emp-horas" type="number" step="0.5" min="0" placeholder="0" class="w-full p-3 border rounded-lg outline-none focus:border-blue-500">
@@ -796,7 +799,7 @@
 
     <div id="modal-boleta" class="hidden modal-overlay fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
         <div class="bg-white w-full max-w-md p-8 rounded-xl shadow-2xl border border-slate-100">
-            <h2 class="text-xl font-bold mb-6 text-slate-800 flex items-center gap-2"><i class="fas fa-file-invoice-dollar text-blue-600"></i> Registrar gasto</h2>
+            <h2 class="text-xl font-bold mb-6 text-slate-800 flex items-center gap-2"><i class="fas fa-file-invoice-dollar text-blue-600"></i> <span id="modal-boleta-title">Registrar gasto</span></h2>
             <form id="form-boleta" class="space-y-4">
                 <select id="b-tipo" class="w-full p-3 border border-slate-200 rounded-lg outline-none focus:border-blue-500" required>
                     <option value="">Categoría...</option>
@@ -807,13 +810,42 @@
                     <option value="Particular">Particular</option>
                 </select>
                 <input id="b-detalle" type="text" placeholder="Detalle (opcional)" class="w-full p-3 border border-slate-200 rounded-lg outline-none focus:border-blue-500">
-                <input id="b-monto" type="number" step="0.01" placeholder="Monto $" class="w-full p-3 border border-slate-200 rounded-lg outline-none focus:border-blue-500" required>
+                <input id="b-monto" type="text" inputmode="decimal" placeholder="Monto $" class="w-full p-3 border border-slate-200 rounded-lg outline-none focus:border-blue-500" required>
                 <input id="b-vencimiento" type="date" class="w-full p-3 border border-slate-200 rounded-lg outline-none focus:border-blue-500" required>
                 <div class="flex gap-2 pt-4">
                     <button type="button" onclick="closeModal('modal-boleta')" class="flex-1 bg-slate-100 p-3 rounded-lg font-bold text-slate-600 hover:bg-slate-200 transition">Cancelar</button>
                     <button type="submit" class="flex-1 bg-blue-600 text-white p-3 rounded-lg font-bold hover:bg-blue-700 transition">Guardar</button>
                 </div>
             </form>
+        </div>
+    </div>
+    <div id="modal-entrega" class="hidden modal-overlay fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white w-full max-w-md p-8 rounded-xl shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
+            <h2 class="text-xl font-bold text-slate-800">Pagar boleta</h2>
+            <p id="entrega-info" class="text-sm text-slate-500 mb-4"></p>
+            <dl class="space-y-1 text-sm mb-4">
+                <div class="flex justify-between"><dt>Total</dt><dd id="entrega-total" class="font-bold"></dd></div>
+                <div class="flex justify-between"><dt>Entregado</dt><dd id="entrega-pagado" class="font-bold text-green-600"></dd></div>
+                <div class="flex justify-between text-base"><dt>Resta</dt><dd id="entrega-resta" class="font-black text-red-600"></dd></div>
+            </dl>
+            <div id="entrega-historial" class="space-y-1 mb-4"></div>
+            <form id="form-entrega" class="space-y-4">
+                <div id="entrega-campos">
+                    <label for="entrega-monto" class="block text-sm font-bold text-slate-700 mb-1">¿Cuánto se paga ahora?</label>
+                    <input id="entrega-monto" type="text" inputmode="decimal" class="w-full p-3 border border-slate-200 rounded-lg outline-none focus:border-blue-500" required>
+                </div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeModal('modal-entrega')" class="flex-1 bg-slate-100 p-3 rounded-lg font-bold text-slate-600 hover:bg-slate-200 transition">Cerrar</button>
+                    <button id="entrega-guardar" type="submit" class="flex-1 bg-blue-600 text-white p-3 rounded-lg font-bold hover:bg-blue-700 transition">Registrar pago</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <div id="modal-detalle-semana" class="hidden modal-overlay fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white w-full max-w-lg p-6 rounded-xl shadow-2xl border border-slate-100 max-h-[90vh] flex flex-col">
+            <h2 id="detalle-semana-titulo" class="text-xl font-bold text-slate-800 mb-4"></h2>
+            <div id="detalle-semana-cuerpo" class="overflow-y-auto"></div>
+            <button type="button" onclick="closeModal('modal-detalle-semana')" class="mt-4 bg-slate-100 p-3 rounded-lg font-bold text-slate-600 hover:bg-slate-200 transition">Cerrar</button>
         </div>
     </div>
 <div id="modal-materia" class="hidden modal-overlay fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
@@ -841,7 +873,7 @@
             </div>
             <div style="position:relative;">
                 <span style="position:absolute;left:14px;top:50%;transform:translateY(-50%);color:#94a3b8;font-weight:700;">$</span>
-                <input id="mat-precio" type="number" step="0.01" placeholder="Precio total pagado" style="width:100%;padding:11px 14px 11px 28px;border:1.5px solid #e2e8f0;border-radius:10px;font-size:14px;outline:none;background:#fafbfc;box-sizing:border-box;" required>
+                <input id="mat-precio" type="text" inputmode="decimal" placeholder="Precio total pagado" style="width:100%;padding:11px 14px 11px 28px;border:1.5px solid #e2e8f0;border-radius:10px;font-size:14px;outline:none;background:#fafbfc;box-sizing:border-box;" required>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;">
                 <button type="button" onclick="closeModal('modal-materia')"
@@ -892,7 +924,7 @@
                 <div id="div-precio-venta" class="hidden">
                     <div style="position:relative;">
                         <span style="position:absolute;left:14px;top:50%;transform:translateY(-50%);font-weight:700;color:#059669;font-size:15px;">$</span>
-                        <input id="receta-precio-venta" type="number" step="0.01" min="0" placeholder="Precio de venta al público"
+                        <input id="receta-precio-venta" type="text" inputmode="decimal" placeholder="Precio de venta al público"
                             style="width:100%;padding:12px 14px 12px 28px;border:1.5px solid #bbf7d0;border-radius:11px;font-size:15px;font-weight:700;outline:none;background:#f0fdf4;box-sizing:border-box;color:#059669;transition:border-color .15s;"
                             onfocus="this.style.borderColor='#059669'" onblur="this.style.borderColor='#bbf7d0'"
                             oninput="actualizarGananciaEnVivo()">
@@ -1001,44 +1033,5 @@ if ("serviceWorker" in navigator) {
 }
 </script>
 
-<script>
-(function() {
-    const HORA_CIERRE = 13;
-    const banner = document.getElementById('banner-cierre-dia');
-    if (!banner) return;
-
-    function actualizar() {
-        const ahora = new Date();
-        let cierreRef = new Date(ahora);
-        cierreRef.setHours(HORA_CIERRE, 0, 0, 0);
-        if (ahora >= cierreRef) {
-            cierreRef.setDate(cierreRef.getDate() + 1);
-        }
-        const segsRestantes = Math.max(0, Math.floor((cierreRef - ahora) / 1000));
-
-        const hh = Math.floor(segsRestantes / 3600);
-        const mm = Math.floor((segsRestantes % 3600) / 60);
-        const ss = segsRestantes % 60;
-        const tiempoStr = String(hh).padStart(2,'0') + ':' + String(mm).padStart(2,'0') + ':' + String(ss).padStart(2,'0');
-
-        const esUrgente  = segsRestantes <= 600;   // menos de 10 min
-        const esCritico  = segsRestantes <= 3600;  // menos de 1 hora
-
-        if (esUrgente) {
-            banner.className = 'flex items-center gap-3 px-5 py-3 rounded-xl border text-sm font-semibold shadow-sm bg-red-50 border-red-300 text-red-700';
-            banner.innerHTML = '<i class="fas fa-exclamation-triangle text-red-500 animate-pulse"></i><span>&#9888; El d&iacute;a finaliza a las <strong>13:00h</strong> &mdash; Tiempo restante: <strong class="font-mono text-red-600">' + tiempoStr + '</strong></span>';
-        } else if (esCritico) {
-            banner.className = 'flex items-center gap-3 px-5 py-3 rounded-xl border text-sm font-semibold shadow-sm bg-yellow-50 border-yellow-300 text-yellow-800';
-            banner.innerHTML = '<i class="fas fa-clock text-yellow-500"></i><span>El d&iacute;a finaliza a las <strong>13:00h</strong> &mdash; Tiempo restante: <strong class="font-mono">' + tiempoStr + '</strong></span>';
-        } else {
-            banner.className = 'flex items-center gap-3 px-5 py-3 rounded-xl border text-sm font-semibold shadow-sm bg-blue-50 border-blue-200 text-blue-700';
-            banner.innerHTML = '<i class="fas fa-info-circle text-blue-400"></i><span>El d&iacute;a finaliza a las <strong>13:00h</strong> &mdash; Tiempo restante: <strong class="font-mono">' + tiempoStr + '</strong></span>';
-        }
-    }
-
-    actualizar();
-    setInterval(actualizar, 1000);
-})();
-</script>
 </body>
 </html>
