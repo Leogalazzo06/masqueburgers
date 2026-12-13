@@ -62,6 +62,19 @@ function getFechaOperativa() {
     return `${y}-${m}-${d}`;
 }
 
+// Importes como se escriben en Argentina: 100.000 / 100000 / 1.500,50 (también acepta 1500.50)
+function leerImporte(texto) {
+    const t = String(texto).replace(/[$\s]/g, '');
+    // Separadores de miles (grupos de 3) y, al final, hasta 2 decimales con el otro signo
+    const m = t.match(/^(\d{1,3}(?:([.,])\d{3})(?:\2\d{3})*|\d+)(?:([.,])(\d{1,2}))?$/);
+    if (!m || (m[2] && m[2] === m[3])) return NaN;
+    return Number(m[1].replace(/[.,]/g, '') + (m[4] ? '.' + m[4] : ''));
+}
+
+function escribirImporte(n) {
+    return Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 });
+}
+
 function formatDateForDisplay(isoDate) {
     if (!isoDate) return 'N/A';
     const [y, m, d] = isoDate.split('-');
@@ -82,6 +95,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Evento para el botón
     const btnCerrar = document.getElementById('btn-cerrar-caja');
     if (btnCerrar) btnCerrar.onclick = handleCerrarCaja;
+    document.getElementById('venta-fecha').max = fechaDeHoy();
 
     // --- NUEVO: HABILITAR ENTER EN CIERRE DE CAJA ---
 const inputMonto = document.getElementById('venta-monto');
@@ -204,6 +218,8 @@ function customConfirm({ title, text, okText = 'Confirmar', type = 'blue' }) {
 // Exponer utilidades globales para uso en otros módulos (ej: costos.js)
 window.showToast = showToast;
 window.customConfirm = customConfirm;
+window.leerImporte = leerImporte;
+window.escribirImporte = escribirImporte;
 
 // --- NAVEGACIÓN ---
 window.showSection = function(sectionId) {
@@ -251,6 +267,10 @@ window.openModal = function(id) {
 
     // Lógica existente para cargar proveedores en el select de boletas
     if(id === 'modal-boleta') {
+        const form = document.getElementById('form-boleta');
+        form.reset();
+        delete form.dataset.editId;
+        document.getElementById('modal-boleta-title').innerText = 'Registrar gasto';
         const selectProv = document.getElementById('b-proveedor');
         selectProv.innerHTML = '<option value="">Seleccionar Proveedor...</option><option value="Particular">Particular</option>';
         proveedores.forEach(p => {
@@ -276,7 +296,7 @@ document.getElementById('form-empleado').onsubmit = withSubmitGuard(
     const data = { 
         nombre: document.getElementById('emp-nombre').value, 
         puesto: document.getElementById('emp-puesto').value, 
-        sueldo: parseFloat(document.getElementById('emp-sueldo').value) || 0,
+        sueldo: leerImporte(document.getElementById('emp-sueldo').value),
         horasExtras: parseFloat(document.getElementById('emp-horas').value) || 0,
         edad: document.getElementById('emp-edad').value,
         ingreso: document.getElementById('emp-ingreso').value,
@@ -285,6 +305,8 @@ document.getElementById('form-empleado').onsubmit = withSubmitGuard(
         vacaciones: document.getElementById('emp-vacaciones').value,
         sucursalId: document.getElementById('emp-sucursal').value || null
     };
+
+    if (Number.isNaN(data.sueldo)) return showToast('Revisá el sueldo ingresado', 'error');
 
     if(id === "") {
         await addDoc(collection(window.db, "empleados"), data);
@@ -316,8 +338,25 @@ function horasAjuste(emp) {
 function montoDias(emp) {
     return diasPendientes(emp) * (emp.sueldo || 0);
 }
-function totalEmpleado(emp) {
+function brutoEmpleado(emp) {
     return montoDias(emp) + montoHorasExtra(emp);
+}
+// --- DESCUENTOS (adelantos, compras, etc.) ---
+const descuentosPendientes = emp => sumar(emp.descuentos || []);
+// Descuenta hasta donde alcanza el pago; lo que sobra queda para el siguiente
+function repartirDescuentos(emp) {
+    let disponible = brutoEmpleado(emp);
+    const aplicados = [], restantes = [];
+    (emp.descuentos || []).forEach(d => {
+        const parte = redondear(Math.min(d.monto, Math.max(0, disponible)));
+        disponible = redondear(disponible - parte);
+        if (parte > 0) aplicados.push({ ...d, monto: parte });
+        if (parte < d.monto) restantes.push({ ...d, monto: redondear(d.monto - parte) });
+    });
+    return { aplicados, restantes };
+}
+function totalEmpleado(emp) {
+    return redondear(brutoEmpleado(emp) - sumar(repartirDescuentos(emp).aplicados));
 }
 
 // --- ASISTENCIA SEMANAL (X por día + horas extra) ---
@@ -637,7 +676,7 @@ function updateEmpleadosTable() {
         const hsPend = emp.horasExtras || 0;
         const diasPend = diasPendientes(emp);
         const ajuste = horasAjuste(emp);
-        const pagable = totalEmpleado(emp) > 0;
+        const pagable = brutoEmpleado(emp) > 0;
         const sueldo = emp.sueldo || 0;
 
         return `
@@ -664,6 +703,7 @@ function updateEmpleadosTable() {
                         <span class="text-[10px] uppercase font-bold text-slate-400">Sueldo por día: <span class="text-blue-600">${fmtARS(sueldo)}</span></span>
                         <span class="text-[11px] text-slate-600 font-bold">${diasPend} ${diasPend === 1 ? 'día' : 'días'} × ${fmtARS(sueldo)} = ${fmtARS(montoDias(emp))}</span>
                         ${hsPend > 0 ? `<span class="text-[11px] text-green-600 font-black">+ ${hsPend} hs extra × ${fmtARS(valorHoraExtra)} = ${fmtARS(montoHorasExtra(emp))}</span>` : ''}
+                        ${descuentosPendientes(emp) > 0 ? `<span class="text-[11px] text-red-600 font-black">- ${fmtARS(sumar(repartirDescuentos(emp).aplicados))} descuentos</span>` : ''}
                         <span class="text-sm text-slate-800 font-black border-t mt-0.5 pt-0.5">Le corresponde: ${fmtARS(totalEmpleado(emp))}</span>
                     </div>
                     <div class="flex items-center gap-1">
@@ -684,6 +724,7 @@ function updateEmpleadosTable() {
                 <span class="bg-blue-50 text-blue-700 px-2 py-1 rounded-full"><i class="fas fa-calendar-check mr-1"></i>${diasTrab} ${diasTrab === 1 ? 'día trabajado' : 'días trabajados'} esta semana</span>
                 <span class="bg-green-50 text-green-700 px-2 py-1 rounded-full"><i class="fas fa-clock mr-1"></i>${hsSemana} hs extra esta semana (${fmtARS(hsSemana * valorHoraExtra)})</span>
             </div>
+            ${seccionDescuentos(emp)}
         </div>`;
     };
 
@@ -778,6 +819,8 @@ function armarPago(emp, loteId) {
     const fechas = detalleDias.map(d => d.fecha);
     const ajusteHs = horasAjuste(emp);
 
+    const { aplicados, restantes } = repartirDescuentos(emp);
+
     const pago = {
         empleadoId: emp.id,
         empleadoNombre: emp.nombre,
@@ -793,6 +836,9 @@ function armarPago(emp, loteId) {
         horasAjuste: ajusteHs,
         montoDias: montoDias(emp),
         montoHorasExtra: montoHorasExtra(emp),
+        montoBruto: brutoEmpleado(emp),
+        descuentos: aplicados,
+        montoDescuentos: sumar(aplicados),
         total: totalEmpleado(emp),
         detalleDias,
         desde: fechas[0] || null,
@@ -804,7 +850,7 @@ function armarPago(emp, loteId) {
     };
 
     // Dejar liquidados los días y reiniciar las horas
-    const upd = { horasExtras: 0 };
+    const upd = { horasExtras: 0, descuentos: restantes };
     Object.entries(emp.asistencia || {}).forEach(([f, r]) => {
         if (!r.pagado && (r.x || r.hs > 0)) upd[`asistencia.${f}`] = { ...r, pagado: true };
     });
@@ -818,7 +864,7 @@ window.cargarSueldoComoGasto = async function(id) {
     const hs = emp.horasExtras || 0;
     const totalSueldo = totalEmpleado(emp);
 
-    if (totalSueldo <= 0) {
+    if (brutoEmpleado(emp) <= 0) {
         showToast(`${emp.nombre} no tiene días trabajados ni horas extra para pagar`);
         return;
     }
@@ -826,9 +872,13 @@ window.cargarSueldoComoGasto = async function(id) {
     const partes = [`${dias} ${dias === 1 ? 'día' : 'días'} trabajados (${fmtARS(montoDias(emp))})`];
     if (hs > 0) partes.push(`${hs} hs extra (${fmtARS(montoHorasExtra(emp))})`);
 
+    const { aplicados, restantes } = repartirDescuentos(emp);
+    let textoDesc = aplicados.length ? ` Se descuentan ${fmtARS(sumar(aplicados))}.` : '';
+    if (restantes.length) textoDesc += ` Quedan ${fmtARS(sumar(restantes))} para descontar en el próximo pago.`;
+
     if (!(await customConfirm({
         title: 'Registrar pago',
-        text: `¿Registrar pago de ${fmtARS(totalSueldo)} para ${emp.nombre}? Incluye ${partes.join(' + ')}. Se guarda en el historial de pagos de Personal y los días y horas quedan liquidados.`
+        text: `¿Registrar pago de ${fmtARS(totalSueldo)} para ${emp.nombre}? Incluye ${partes.join(' + ')}.${textoDesc} Se guarda en el historial de pagos de Personal y los días y horas quedan liquidados.`
     }))) return;
 
     const { pago, upd } = armarPago(emp, null);
@@ -844,11 +894,84 @@ window.cargarSueldoComoGasto = async function(id) {
     }
 };
 
+const borradoresDesc = {}; // lo que se está escribiendo, para no perderlo si la lista se redibuja
+const guardandoDesc = new Set();
+// Los descuentos cargados antes tenían además un "tipo"
+const conceptoDesc = d => [d.tipo, d.detalle].filter(Boolean).join(': ');
+
+function seccionDescuentos(emp) {
+    const lista = emp.descuentos || [];
+    const b = borradoresDesc[emp.id] || {};
+    const campo = 'p-2 text-sm border border-slate-200 rounded-lg outline-none focus:border-red-400 bg-white';
+    const guardar = c => `oninput="guardarBorradorDesc('${emp.id}', '${c}', this.value)"`;
+    return `
+    <div class="border-t pt-3 space-y-2">
+        <p class="flex justify-between text-sm font-bold text-slate-600">Descuentos
+            ${lista.length ? `<span class="text-red-600">${fmtARS(sumar(lista))} pendiente</span>` : ''}</p>
+        ${lista.map(d => `
+            <div class="flex items-center gap-2 bg-red-50 rounded-lg pl-3 pr-1 py-1 text-sm">
+                <span class="flex-1 min-w-0 text-slate-700 break-words">${esc(conceptoDesc(d))} <span class="text-xs text-slate-400">${fmtFecha(d.fecha)}</span></span>
+                <b class="text-red-600 whitespace-nowrap">${fmtARS(d.monto)}</b>
+                <button type="button" onclick="quitarDescuento('${emp.id}', '${esc(d.id)}')" class="text-slate-400 hover:text-red-600 px-2 py-1" title="Quitar descuento" aria-label="Quitar descuento"><i class="fas fa-times"></i></button>
+            </div>`).join('')}
+        <form onsubmit="agregarDescuento(event, '${emp.id}')" class="flex flex-wrap gap-2">
+            <input id="desc-detalle-${emp.id}" type="text" required placeholder="¿Qué se descuenta?" aria-label="Qué se descuenta" value="${esc(b.detalle)}" ${guardar('detalle')} class="${campo} flex-1 min-w-[180px]">
+            <input type="text" inputmode="decimal" required placeholder="Monto $" aria-label="Monto a descontar" value="${esc(b.monto)}" ${guardar('monto')} class="${campo} w-32">
+            <input type="date" required aria-label="Fecha del descuento" value="${esc(b.fecha || fechaDeHoy())}" ${guardar('fecha')} class="${campo}">
+            <button type="submit" class="bg-red-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-red-700 transition">Descontar</button>
+        </form>
+    </div>`;
+}
+
+window.guardarBorradorDesc = function(id, campo, valor) {
+    (borradoresDesc[id] ||= {})[campo] = valor;
+};
+
+window.agregarDescuento = async function(e, id) {
+    e.preventDefault();
+    const emp = empleados.find(x => x.id === id);
+    if (!emp || guardandoDesc.has(id)) return;
+    const b = borradoresDesc[id] || {};
+    const detalle = (b.detalle || '').trim();
+    const monto = leerImporte(b.monto || '');
+    if (!detalle) return showToast('Escribí qué se descuenta', 'error');
+    if (!(monto > 0)) return showToast('Revisá el monto ingresado', 'error');
+
+    const lista = [...(emp.descuentos || []), { id: `d${Date.now()}`, detalle, monto, fecha: b.fecha || fechaDeHoy() }];
+    guardandoDesc.add(id);
+    delete borradoresDesc[id];
+    try {
+        await updateDoc(doc(window.db, "empleados", id), { descuentos: lista });
+        showToast('Descuento agregado');
+    } catch (err) {
+        console.error(err);
+        borradoresDesc[id] = b;
+        updateEmpleadosTable();
+        showToast('Error al guardar el descuento', 'error');
+    } finally {
+        guardandoDesc.delete(id);
+    }
+};
+
+window.quitarDescuento = async function(empId, descId) {
+    const emp = empleados.find(e => e.id === empId);
+    const d = emp?.descuentos?.find(x => x.id === descId);
+    if (!d) return;
+    if (!(await customConfirm({ title: 'Quitar descuento', text: `¿Quitar "${conceptoDesc(d)}" por ${fmtARS(d.monto)}?`, okText: 'Quitar', type: 'red' }))) return;
+    try {
+        await updateDoc(doc(window.db, "empleados", empId), { descuentos: emp.descuentos.filter(x => x.id !== descId) });
+        showToast('Descuento quitado');
+    } catch (err) {
+        console.error(err);
+        showToast('Error al quitar el descuento', 'error');
+    }
+};
+
 // --- PAGO MASIVO ---
 const seleccionados = new Set();
 
 function empleadosPagables() {
-    return empleadosVisibles().filter(e => totalEmpleado(e) > 0);
+    return empleadosVisibles().filter(e => brutoEmpleado(e) > 0);
 }
 
 function renderBarraPagoMasivo() {
@@ -894,11 +1017,11 @@ window.toggleSeleccionTodos = function() {
 };
 
 window.pagarSeleccionados = async function() {
-    const sel = empleados.filter(e => seleccionados.has(e.id) && totalEmpleado(e) > 0);
+    const sel = empleados.filter(e => seleccionados.has(e.id) && brutoEmpleado(e) > 0);
     if (!sel.length) { showToast('Seleccioná al menos un empleado con pago pendiente'); return; }
 
     const total = sel.reduce((s, e) => s + totalEmpleado(e), 0);
-    const detalle = sel.map(e => `• ${e.nombre}: ${fmtARS(totalEmpleado(e))} (${diasPendientes(e)} ${diasPendientes(e) === 1 ? 'día' : 'días'}${(e.horasExtras || 0) > 0 ? ` + ${e.horasExtras} hs extra` : ''})`).join('\n');
+    const detalle = sel.map(e => `• ${e.nombre}: ${fmtARS(totalEmpleado(e))} (${diasPendientes(e)} ${diasPendientes(e) === 1 ? 'día' : 'días'}${(e.horasExtras || 0) > 0 ? ` + ${e.horasExtras} hs extra` : ''}${descuentosPendientes(e) > 0 ? `, descuento ${fmtARS(sumar(repartirDescuentos(e).aplicados))}` : ''})`).join('\n');
 
     if (!(await customConfirm({
         title: 'Pago masivo',
@@ -1075,6 +1198,7 @@ function renderHistorialPersonal() {
                         ${p.pagoMasivo ? '<span class="bg-purple-50 text-purple-700 px-2 py-1 rounded-full"><i class="fas fa-users mr-1"></i>Pago masivo</span>' : ''}
                         ${p.sucursalNombre ? `<span class="bg-slate-100 text-slate-600 px-2 py-1 rounded-full"><i class="fas fa-store mr-1"></i>${esc(p.sucursalNombre)}</span>` : ''}
                         <span class="bg-green-50 text-green-700 px-2 py-1 rounded-full">${p.horasExtra || 0} hs extra × ${fmtARS(p.valorHoraExtra)}</span>
+                        ${p.montoDescuentos ? `<span class="bg-red-50 text-red-600 px-2 py-1 rounded-full">Descuentos ${fmtARS(p.montoDescuentos)}</span>` : ''}
                     </div>
                 </div>
                 <div class="flex items-center gap-3 md:text-right">
@@ -1103,7 +1227,7 @@ function renderHistorialPersonal() {
                         <p class="font-bold text-slate-700">${p.horasExtra || 0} hs × ${fmtARS(p.valorHoraExtra)} = ${fmtARS(p.montoHorasExtra)}</p>
                         ${p.horasAjuste ? `<p class="text-[10px] text-amber-700">${p.horasEnDias} hs en días + ${p.horasAjuste} hs sin día asignado</p>` : ''}</div>
                     <div class="bg-white border rounded-lg p-3"><p class="text-[10px] uppercase font-bold text-slate-400">Total</p>
-                        <p class="font-black text-slate-800">${fmtARS(p.montoDias)} + ${fmtARS(p.montoHorasExtra)} = ${fmtARS(p.total)}</p></div>
+                        <p class="font-black text-slate-800">${fmtARS(p.montoDias)} + ${fmtARS(p.montoHorasExtra)}${p.montoDescuentos ? ` - ${fmtARS(p.montoDescuentos)}` : ''} = ${fmtARS(p.total)}</p></div>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-xs text-left">
@@ -1113,6 +1237,10 @@ function renderHistorialPersonal() {
                         <tbody>${filasDias}${filaAjuste}</tbody>
                     </table>
                 </div>
+                ${p.descuentos?.length ? `<div class="bg-white border rounded-lg p-3 text-xs">
+                    <p class="font-bold text-slate-500 mb-1">Descuentos</p>
+                    ${p.descuentos.map(d => `<div class="flex justify-between gap-3 py-0.5"><span>${fmtFecha(d.fecha)} ${esc(conceptoDesc(d))}</span><b class="text-red-600">- ${fmtARS(d.monto)}</b></div>`).join('')}
+                </div>` : ''}
                 <p class="text-[10px] text-slate-400">Registrado el ${p.creadoEn ? new Date(p.creadoEn).toLocaleString('es-AR') : '—'}${p.tel ? ' · Tel: ' + esc(p.tel) : ''}</p>
             </div>` : ''}
         </div>`;
@@ -1204,10 +1332,12 @@ function reciboHTML(p) {
                 <div class="lin sub"><span>Subtotal días</span><b>${fmtARS(p.montoDias)}</b></div>
                 <div class="lin"><span>Horas extra</span><b>${p.horasExtra || 0} hs × ${fmtARS(p.valorHoraExtra)}</b></div>
                 <div class="lin sub"><span>Subtotal horas extra</span><b>${fmtARS(p.montoHorasExtra)}</b></div>
+                ${(p.descuentos || []).map(d => `<div class="lin"><span>${esc(conceptoDesc(d))} (${fmtFecha(d.fecha)})</span><b>- ${fmtARS(d.monto)}</b></div>`).join('')}
+                ${p.montoDescuentos ? `<div class="lin sub"><span>Total descuentos</span><b>- ${fmtARS(p.montoDescuentos)}</b></div>` : ''}
                 <div class="tot"><span>TOTAL PAGADO</span><b>${fmtARS(p.total)}</b></div>
             </div>
         </div>
-        <div class="conf">Recibí de ${esc(NOMBRE_NEGOCIO)} la suma de <b>${fmtARS(p.total)}</b> en concepto de pago por los días trabajados y horas extra del período indicado.</div>
+        <div class="conf">Recibí de ${esc(NOMBRE_NEGOCIO)} la suma de <b>${fmtARS(p.total)}</b> en concepto de pago por los días trabajados y horas extra del período indicado${p.montoDescuentos ? ', ya aplicados los descuentos detallados' : ''}.</div>
         <div class="firmas">
             <div><div class="linea"></div>Firma del empleado</div>
             <div><div class="linea"></div>Aclaración / DNI</div>
@@ -1401,16 +1531,17 @@ window.imprimirRecibosHistorial = async function() {
 window.exportarHistorialPersonal = function() {
     if (!pagosFiltrados.length) { showToast('No hay pagos para exportar'); return; }
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const cab = ['Fecha de pago', 'Empleado', 'Puesto', 'Sucursal', 'Día', 'Trabajó', 'Horas extra', 'Sueldo por día', 'Valor hora extra', 'Sueldo del día', 'Monto horas', 'Total del pago'];
+    const cab = ['Fecha de pago', 'Empleado', 'Puesto', 'Sucursal', 'Día', 'Trabajó', 'Horas extra', 'Sueldo por día', 'Valor hora extra', 'Sueldo del día', 'Monto horas', 'Total del pago', 'Descuentos del pago', 'Detalle descuentos'];
+    const desc = p => [p.montoDescuentos || 0, (p.descuentos || []).map(d => `${conceptoDesc(d)}: ${d.monto}`).join(' | ')];
     const filas = [];
     pagosFiltrados.forEach(p => {
         (p.detalleDias || []).forEach(d => filas.push([
             fmtFecha(p.fechaPago), p.empleadoNombre, p.puesto, p.sucursalNombre || 'Sin sucursal', fmtFecha(d.fecha), d.trabajo ? 'X' : '', d.hs,
-            p.sueldoPorDia, p.valorHoraExtra, d.montoDia, d.montoHoras, p.total
+            p.sueldoPorDia, p.valorHoraExtra, d.montoDia, d.montoHoras, p.total, ...desc(p)
         ]));
         if (p.horasAjuste) filas.push([
             fmtFecha(p.fechaPago), p.empleadoNombre, p.puesto, p.sucursalNombre || 'Sin sucursal', 'Sin día asignado', '', p.horasAjuste,
-            p.sueldoPorDia, p.valorHoraExtra, 0, p.horasAjuste * (p.valorHoraExtra || 0), p.total
+            p.sueldoPorDia, p.valorHoraExtra, 0, p.horasAjuste * (p.valorHoraExtra || 0), p.total, ...desc(p)
         ]);
     });
     const csv = '\ufeff' + [cab, ...filas].map(r => r.map(q).join(';')).join('\r\n');
@@ -1432,7 +1563,7 @@ window.editEmpleado = function(id) {
     document.getElementById('emp-index').value = id;
     document.getElementById('emp-nombre').value = emp.nombre;
     document.getElementById('emp-puesto').value = emp.puesto;
-    document.getElementById('emp-sueldo').value = emp.sueldo;
+    document.getElementById('emp-sueldo').value = escribirImporte(emp.sueldo || 0);
     document.getElementById('emp-horas').value = emp.horasExtras || 0;
     document.getElementById('emp-edad').value = emp.edad || "";
     document.getElementById('emp-ingreso').value = emp.ingreso || "";
@@ -1470,15 +1601,20 @@ document.getElementById('form-proveedor').onsubmit = withSubmitGuard(
 function updateProveedoresGrid() {
     const grid = document.getElementById('grid-proveedores');
     if(!grid) return;
-    grid.innerHTML = proveedores.map((p) => `
+    const buscado = normalizar(document.getElementById('buscar-proveedor')?.value);
+    const visibles = proveedores.filter(p => normalizar(`${p.nombre} ${p.rubro || ''} ${p.tel || ''}`).includes(buscado));
+    grid.innerHTML = visibles.map((p) => `
         <div class="bg-white p-6 rounded-lg border shadow-sm flex justify-between items-start">
             <div><h4 class="font-bold text-lg leading-tight">${p.nombre}</h4>
             <p class="text-blue-600 text-xs font-bold uppercase mt-1 tracking-wider">${p.rubro}</p>
             <p class="text-slate-500 text-sm mt-3"><i class="fas fa-phone mr-1"></i> ${p.tel || 'S/T'}</p></div>
             <button onclick="deleteProveedor('${p.id}')" class="text-slate-300 hover:text-red-500"><i class="fas fa-times-circle"></i></button>
         </div>
-    `).join('') || '<p class="col-span-3 text-center p-8 text-slate-400 italic">Sin proveedores.</p>';
+    `).join('') || `<p class="col-span-3 text-center p-8 text-slate-400 italic">${buscado ? 'Ningún proveedor coincide con la búsqueda.' : 'Sin proveedores.'}</p>`;
 }
+
+window.updateProveedoresGrid = updateProveedoresGrid;
+window.updateBoletasTable = updateBoletasTable;
 
 window.deleteProveedor = async function(id) {
     if(await customConfirm({ title: 'Eliminar', text: '¿Borrar proveedor?', type: 'red' })) {
@@ -1486,7 +1622,7 @@ window.deleteProveedor = async function(id) {
     }
 };
 window.openValorHora = function() {
-    document.getElementById('valor-hora-extra').value = valorHoraExtra || '';
+    document.getElementById('valor-hora-extra').value = valorHoraExtra ? escribirImporte(valorHoraExtra) : '';
     document.getElementById('modal-hora-extra').classList.remove('hidden');
 };
 
@@ -1494,7 +1630,8 @@ document.getElementById('form-hora-extra').onsubmit = withSubmitGuard(
     'form-hora-extra',
     document.querySelector('#modal-hora-extra button[type="submit"]'),
     async () => {
-        const valor = parseFloat(document.getElementById('valor-hora-extra').value) || 0;
+        const valor = leerImporte(document.getElementById('valor-hora-extra').value);
+        if (Number.isNaN(valor)) return showToast('Revisá el monto de la hora', 'error');
         await setDoc(doc(window.db, "config", "general"), { valorHoraExtra: valor }, { merge: true });
         closeModal('modal-hora-extra');
         showToast("Valor de hora extra actualizado");
@@ -1504,6 +1641,15 @@ document.getElementById('form-hora-extra').onsubmit = withSubmitGuard(
 
 
 // --- GASTOS / BOLETAS ---
+// Cada boleta guarda sus pagos en "entregas": [{ monto, fecha, archivada }]
+const redondear = n => Math.round(n * 100) / 100;
+const pesos = n => `$${n.toLocaleString('es-AR')}`;
+const sumar = lista => redondear(lista.reduce((acc, x) => acc + x.monto, 0));
+// Las boletas pagadas antes de este cambio no tienen entregas: cuentan por el total
+const totalPagado = b => b.entregas?.length ? sumar(b.entregas) : (b.pagado ? b.monto : 0);
+// Plata pagada que todavía no se archivó en un cierre de semana
+const pagadoSemana = b => b.entregas?.length ? sumar(b.entregas.filter(x => !x.archivada)) : (b.pagado ? b.monto : 0);
+const saldo = b => b.pagado ? 0 : redondear(b.monto - totalPagado(b));
 window.setFilter = function(filter) {
     currentFilter = filter;
     document.querySelectorAll('.filter-btn').forEach(btn => btn.classList.remove('active-filter'));
@@ -1517,27 +1663,74 @@ document.getElementById('form-boleta').onsubmit = withSubmitGuard(
     async (e) => {
     e.preventDefault();
     const hoy = new Date();
-    await addDoc(collection(window.db, "boletas"), {
+    const editId = e.target.dataset.editId;
+    const data = {
         tipo: document.getElementById('b-tipo').value,
         proveedor: document.getElementById('b-proveedor').value,
         detalle: document.getElementById('b-detalle').value,
-        monto: parseFloat(document.getElementById('b-monto').value),
-        vencimiento: document.getElementById('b-vencimiento').value,
-        pagado: false, 
-        mes: hoy.getMonth() + 1, 
-        anio: hoy.getFullYear()
-    });
+        monto: leerImporte(document.getElementById('b-monto').value),
+        vencimiento: document.getElementById('b-vencimiento').value
+    };
+    if (!(data.monto > 0)) return showToast('Revisá el monto ingresado', 'error');
+    if (editId) {
+        const actual = boletas.find(x => x.id === editId);
+        const unico = actual?.entregas?.length === 1 ? actual.entregas[0] : null;
+        // Pagada de una sola vez: corregir el monto también corrige ese pago
+        if (actual?.pagado && unico && !unico.archivada && unico.monto === actual.monto) {
+            if (data.monto !== actual.monto) {
+                if (!(await customConfirm({ title: 'Corregir pago', text: `Esta boleta ya está pagada. El pago también va a pasar de ${pesos(actual.monto)} a ${pesos(data.monto)}.`, okText: 'Corregir' }))) return;
+                data.entregas = [{ ...unico, monto: data.monto }];
+            }
+        } else if (actual?.entregas?.length) {
+            const entregado = sumar(actual.entregas);
+            if (data.monto < entregado) {
+                showToast(`Ya se entregaron ${pesos(entregado)}. Anulá una entrega antes de bajar el monto.`, 'error');
+                return;
+            }
+            data.pagado = data.monto <= entregado;
+        }
+        await updateDoc(doc(window.db, "boletas", editId), data);
+    } else {
+        await addDoc(collection(window.db, "boletas"), {
+            ...data,
+            pagado: false, 
+            mes: hoy.getMonth() + 1, 
+            anio: hoy.getFullYear()
+        });
+    }
     closeModal('modal-boleta');
     e.target.reset();
-    showToast("Gasto registrado");
+    showToast(editId ? "Boleta actualizada" : "Gasto registrado");
 });
+
+window.editarBoleta = function(id) {
+    const b = boletas.find(x => x.id === id);
+    if (!b) return;
+    openModal('modal-boleta');
+    document.getElementById('form-boleta').dataset.editId = id;
+    document.getElementById('modal-boleta-title').innerText = 'Editar boleta';
+
+    // Si el proveedor o la categoría ya no están en la lista, se agregan para no perderlos
+    const setSelect = (selectId, valor) => {
+        const sel = document.getElementById(selectId);
+        if (![...sel.options].some(o => o.value === valor)) sel.add(new Option(valor, valor));
+        sel.value = valor;
+    };
+    setSelect('b-tipo', b.tipo);
+    setSelect('b-proveedor', b.proveedor);
+    document.getElementById('b-detalle').value = b.detalle || '';
+    document.getElementById('b-monto').value = escribirImporte(b.monto);
+    document.getElementById('b-vencimiento').value = b.vencimiento;
+};
 
 function updateBoletasTable() {
     const table = document.getElementById('table-boletas');
     if(!table) return;
     const hoyFormateado = getFechaOperativa();
     
+    const buscado = normalizar(document.getElementById('buscar-boleta')?.value);
     let filtradas = boletas.filter(b => {
+        if (buscado && !normalizar(`${b.proveedor} ${b.detalle || ''} ${b.tipo}`).includes(buscado)) return false;
         const diff = Math.ceil((new Date(b.vencimiento) - new Date(hoyFormateado)) / 86400000);
         if (currentFilter === 'pagado') return b.pagado;
         if (currentFilter === 'pendiente') return !b.pagado && diff >= 0;
@@ -1549,26 +1742,107 @@ function updateBoletasTable() {
         const diff = Math.ceil((new Date(b.vencimiento) - new Date(hoyFormateado)) / 86400000);
         let badge = b.pagado ? 'bg-green-100 text-green-700' : (diff < 0 ? 'bg-red-100 text-red-600' : 'bg-yellow-100 text-yellow-700');
         let text = b.pagado ? 'PAGADO' : (diff < 0 ? 'VENCIDO' : `Faltan ${diff}d`);
+        const parcial = !b.pagado && totalPagado(b) > 0;
+        const plazo = diff < 0 ? 'Vencido' : `Faltan ${diff}d`;
+        if (parcial) { badge = 'bg-orange-100 text-orange-700'; text = 'PAGO PARCIAL'; }
         return `
             <tr class="hover:bg-slate-50 transition">
                 <td class="p-4 font-bold text-xs text-slate-400 uppercase">${b.tipo}</td>
                 <td class="p-4"><span class="font-bold block text-slate-700">${b.proveedor}</span><span class="text-[10px] text-slate-400 italic">${b.detalle}</span></td>
                 <td class="p-4 text-slate-500">${formatDateForDisplay(b.vencimiento)}</td>
-                <td class="p-4 font-bold text-slate-800">$${b.monto.toLocaleString('es-AR')}</td>
-                <td class="p-4"><span class="px-2 py-1 rounded text-[10px] font-black ${badge}">${text}</span></td>
-                <td class="p-4 text-right">
-                    ${!b.pagado ? `<button onclick="pagar('${b.id}')" class="bg-blue-600 text-white px-3 py-1 rounded text-xs shadow hover:bg-blue-700 transition">PAGAR</button>` : '<i class="fas fa-check-circle text-green-500 text-lg"></i>'}
+                <td class="p-4 font-bold text-slate-800">${pesos(b.monto)}${parcial ? `<span class="block text-[11px] font-medium text-green-600">Entregado ${pesos(totalPagado(b))}</span><span class="block text-[11px] font-bold text-red-600">Resta ${pesos(saldo(b))}</span>` : ''}</td>
+                <td class="p-4"><span class="px-2 py-1 rounded text-[10px] font-black whitespace-nowrap ${badge}">${text}</span>${parcial ? `<span class="block mt-1 text-[10px] ${diff < 0 ? 'text-red-600 font-bold' : 'text-slate-400'}">${plazo}</span>` : ''}</td>
+                <td class="p-4 text-right whitespace-nowrap">
+                    ${!b.pagado ? `<button onclick="pagar('${b.id}')" class="bg-blue-600 text-white px-3 py-1 rounded text-xs shadow hover:bg-blue-700 transition">PAGAR</button>` : `<i class="fas fa-check-circle text-green-500 text-lg"></i>${b.entregas?.length ? `<button onclick="pagar('${b.id}')" class="ml-2 px-2 py-1 text-slate-400 hover:text-blue-600" title="Ver pagos" aria-label="Ver pagos"><i class="fas fa-history"></i></button>` : ''}`}
+                    <button onclick="editarBoleta('${b.id}')" class="ml-3 px-2 py-1 text-slate-400 hover:text-blue-600 transition" title="Editar boleta" aria-label="Editar boleta"><i class="fas fa-pen"></i></button>
+                    <button onclick="eliminarBoleta('${b.id}')" class="px-2 py-1 text-slate-400 hover:text-red-500 transition" title="Eliminar boleta" aria-label="Eliminar boleta"><i class="fas fa-trash"></i></button>
                 </td>
             </tr>
         `;
     }).join('') || '<tr><td colspan="6" class="p-12 text-center text-slate-300 italic">Nada por aquí.</td></tr>';
 }
 
-window.pagar = async function(id) {
+let boletaEnPago = null;
+
+function renderModalEntrega(b) {
+    const resta = saldo(b);
+    document.getElementById('entrega-info').innerText = `${b.proveedor}${b.detalle ? ' - ' + b.detalle : ''}`;
+    document.getElementById('entrega-total').innerText = pesos(b.monto);
+    document.getElementById('entrega-pagado').innerText = pesos(totalPagado(b));
+    document.getElementById('entrega-resta').innerText = pesos(resta);
+    document.getElementById('entrega-monto').value = resta ? escribirImporte(resta) : '';
+    document.getElementById('entrega-campos').classList.toggle('hidden', b.pagado);
+    document.getElementById('entrega-monto').disabled = b.pagado;
+    document.getElementById('entrega-guardar').classList.toggle('hidden', b.pagado);
+    document.getElementById('entrega-historial').innerHTML = (b.entregas || []).map((x, i) => `
+        <div class="flex justify-between items-center bg-slate-50 px-3 py-2 rounded text-sm">
+            <span class="text-slate-500">${formatDateForDisplay(x.fecha)}</span>
+            <span class="font-bold text-slate-700">${pesos(x.monto)}</span>
+            ${x.archivada
+                ? '<span class="text-[10px] text-slate-400">Semana cerrada</span>'
+                : `<button type="button" onclick="anularEntrega(${i})" class="text-slate-400 hover:text-red-500" title="Anular pago" aria-label="Anular pago"><i class="fas fa-times"></i></button>`}
+        </div>`).join('');
+}
+
+window.pagar = function(id) {
     const b = boletas.find(x => x.id === id);
-    if (await customConfirm({ title: 'Confirmar Pago', text: `¿Marcas como paga esta boleta de $${b.monto.toLocaleString('es-AR')}?` })) {
-        await updateDoc(doc(window.db, "boletas", id), { pagado: true });
-        showToast("Pago registrado");
+    if (!b) return;
+    boletaEnPago = id;
+    renderModalEntrega(b);
+    document.getElementById('modal-entrega').classList.remove('hidden');
+};
+
+document.getElementById('form-entrega').onsubmit = withSubmitGuard(
+    'form-entrega',
+    document.getElementById('entrega-guardar'),
+    async () => {
+        const b = boletas.find(x => x.id === boletaEnPago);
+        if (!b || b.pagado) return;
+        const monto = redondear(leerImporte(document.getElementById('entrega-monto').value));
+        if (!(monto > 0) || monto > saldo(b)) {
+            showToast(`Ingresá un monto entre $1 y ${pesos(saldo(b))}`, 'error');
+            return;
+        }
+        const entregas = [...(b.entregas || []), { monto, fecha: fechaDeHoy(), archivada: false }];
+        const pagado = sumar(entregas) >= b.monto;
+        await updateDoc(doc(window.db, "boletas", b.id), { entregas, pagado });
+        closeModal('modal-entrega');
+        showToast(pagado ? "Boleta pagada" : "Pago parcial registrado");
+    });
+
+window.anularEntrega = async function(indice) {
+    const b = boletas.find(x => x.id === boletaEnPago);
+    const entrega = b?.entregas?.[indice];
+    if (!entrega) return;
+    if (!(await customConfirm({ title: 'Anular pago', text: `¿Anular el pago de ${pesos(entrega.monto)}?`, okText: 'Anular', type: 'red' }))) return;
+    try {
+        const entregas = b.entregas.filter((_, i) => i !== indice);
+        const pagado = sumar(entregas) >= b.monto;
+        await updateDoc(doc(window.db, "boletas", b.id), { entregas, pagado });
+        renderModalEntrega({ ...b, entregas, pagado });
+        showToast("Pago anulado");
+    } catch (err) {
+        console.error(err);
+        showToast("Error al anular el pago", "error");
+    }
+};
+
+window.eliminarBoleta = async function(id) {
+    const b = boletas.find(x => x.id === id);
+    if (!b) return;
+    const aviso = pagadoSemana(b) > 0 ? ` Tiene ${pesos(pagadoSemana(b))} pagados esta semana: se van a descontar del total.` : '';
+    if (!(await customConfirm({
+        title: 'Eliminar boleta',
+        text: `¿Eliminar la boleta de ${b.proveedor} por $${b.monto.toLocaleString('es-AR')}?${aviso}`,
+        okText: 'Eliminar',
+        type: 'red'
+    }))) return;
+    try {
+        await deleteDoc(doc(window.db, "boletas", id));
+        showToast("Boleta eliminada");
+    } catch (err) {
+        console.error(err);
+        showToast("Error al eliminar la boleta", "error");
     }
 };
 
@@ -1587,17 +1861,16 @@ function updateDashboard() {
     
     actuales.forEach(b => {
         const diff = Math.ceil((new Date(b.vencimiento) - new Date(hoyF)) / 86400000);
-        if(b.pagado) {
-            stats.pagado += b.monto;
-        } else {
-            stats.pendiente += b.monto;
+        stats.pagado += pagadoSemana(b);
+        if(!b.pagado) {
+            stats.pendiente += saldo(b);
             if(diff < 0) stats.vencidas++; 
             else if(diff <= 7) {
                 stats.porVencer++;
-                proximosVencimientos.push({ proveedor: b.proveedor, monto: b.monto, dias: diff });
+                proximosVencimientos.push({ proveedor: b.proveedor, monto: saldo(b), dias: diff });
             }
         }
-        categorias[b.tipo] = (categorias[b.tipo] || 0) + b.monto;
+        categorias[b.tipo] = (categorias[b.tipo] || 0) + pagadoSemana(b) + saldo(b);
     });
 
     const kpi = document.getElementById('kpi-cards');
@@ -1669,27 +1942,61 @@ function updateVentasUI() {
         <span class="block text-[10px] text-blue-400 mt-1 uppercase tracking-wider">Total del mes: $${totalMesEstimado.toLocaleString('es-AR')}</span>
     `;
 }
-async function handleCerrarCaja() {
-    const inputMonto = document.getElementById('venta-monto');
-    const monto = parseFloat(inputMonto.value);
-    if (!monto || monto <= 0) return showToast("Monto inválido");
+let ventaEnEdicion = null;
+let guardandoVenta = false;
 
-    const hoy = getFechaOperativa(); 
-    const existe = ventasDiarias.find(v => v.fecha === hoy);
-
-    if (existe) {
-        if(!(await customConfirm({ title: 'Ya registrado', text: `¿Sobrescribir el cierre de hoy?` }))) return;
-        await deleteDoc(doc(window.db, "ventas", existe.id));
-    }
-
-    await addDoc(collection(window.db, "ventas"), { fecha: hoy, monto: monto });
-    inputMonto.value = '';
-    showToast("Cierre de caja guardado");
+function fechaDeHoy() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+
+function limpiarCaja() {
+    ventaEnEdicion = null;
+    document.getElementById('venta-fecha').value = '';
+    document.getElementById('venta-monto').value = '';
+    document.getElementById('btn-cerrar-texto').innerText = 'Cerrar caja';
+    document.getElementById('btn-cancelar-venta').classList.add('hidden');
+}
+
+async function handleCerrarCaja() {
+    if (guardandoVenta) return;
+    const fecha = document.getElementById('venta-fecha').value;
+    const monto = leerImporte(document.getElementById('venta-monto').value);
+    if (!fecha) return showToast("Elegí la fecha de la caja", "error");
+    if (fecha > fechaDeHoy()) return showToast("La fecha no puede ser futura", "error");
+    if (!monto || monto <= 0) return showToast("Monto inválido", "error");
+
+    guardandoVenta = true;
+    try {
+        const editId = ventaEnEdicion;
+        const existe = ventasDiarias.find(v => v.fecha === fecha && v.id !== editId);
+        if (existe && !(await customConfirm({ title: 'Ya registrado', text: `Ya hay una caja del ${formatDateForDisplay(fecha)} por $${existe.monto.toLocaleString('es-AR')}. ¿Reemplazarla?`, okText: 'Reemplazar' }))) return;
+
+        const batch = writeBatch(window.db);
+        if (existe) batch.delete(doc(window.db, "ventas", existe.id));
+        const ref = editId ? doc(window.db, "ventas", editId) : doc(collection(window.db, "ventas"));
+        batch.set(ref, { fecha, monto });
+        await batch.commit();
+        limpiarCaja();
+        showToast("Cierre de caja guardado");
+    } catch (err) {
+        console.error(err);
+        showToast("Error al guardar la caja", "error");
+    } finally {
+        guardandoVenta = false;
+    }
+}
+
+window.limpiarCaja = limpiarCaja;
 
 window.editVenta = function(id) {
     const v = ventasDiarias.find(x => x.id === id);
-    document.getElementById('venta-monto').value = v.monto;
+    if (!v) return;
+    ventaEnEdicion = id;
+    document.getElementById('venta-fecha').value = v.fecha;
+    document.getElementById('venta-monto').value = escribirImporte(v.monto);
+    document.getElementById('btn-cerrar-texto').innerText = 'Guardar cambios';
+    document.getElementById('btn-cancelar-venta').classList.remove('hidden');
     document.getElementById('venta-monto').focus();
 };
 
@@ -1709,8 +2016,22 @@ window.confirmarFinalizarMes = async function() {
         const hoy = new Date();
         const periodo = "Semana del " + hoy.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
         
-        const totalGastos = boletas.filter(b => b.pagado).reduce((acc, b) => acc + b.monto, 0);
+        const totalGastos = redondear(boletas.reduce((acc, b) => acc + pagadoSemana(b), 0));
         const totalVentas = ventasDiarias.reduce((acc, v) => acc + v.monto, 0);
+
+        // Copia de cada movimiento: los originales se borran al cerrar la semana
+        const detalleGastos = boletas.filter(b => b.pagado || pagadoSemana(b) > 0).map(b => ({
+            tipo: b.tipo || '',
+            proveedor: b.proveedor || '',
+            detalle: b.detalle || '',
+            vencimiento: b.vencimiento || '',
+            monto: b.monto,
+            pagadoSemana: pagadoSemana(b),
+            resta: saldo(b),
+            pagos: (b.entregas || []).filter(x => !x.archivada).map(x => ({ fecha: x.fecha, monto: x.monto }))
+        }));
+        const detalleVentas = ventasDiarias.map(v => ({ fecha: v.fecha, monto: v.monto }))
+            .sort((a, b) => a.fecha.localeCompare(b.fecha));
 
         const histRef = doc(collection(window.db, "historial"));
         batch.set(histRef, {
@@ -1718,10 +2039,16 @@ window.confirmarFinalizarMes = async function() {
             cant: boletas.filter(b => b.pagado).length,
             totalGastos, 
             totalVentas,
+            detalleGastos,
+            detalleVentas,
             fechaCierre: new Date().toISOString()
         });
 
         boletas.filter(b => b.pagado).forEach(b => batch.delete(doc(window.db, "boletas", b.id)));
+        // Las parciales quedan abiertas, con sus entregas marcadas para no sumarlas dos veces
+        boletas.filter(b => !b.pagado && b.entregas?.length).forEach(b => batch.update(doc(window.db, "boletas", b.id), {
+            entregas: b.entregas.map(x => ({ ...x, archivada: true }))
+        }));
         ventasDiarias.forEach(v => batch.delete(doc(window.db, "ventas", v.id)));
 
         await batch.commit();
@@ -1741,9 +2068,50 @@ window.updateHistorialTable = function() {
             <td class="p-4 text-slate-500 font-medium">${h.cant} boletas</td>
             <td class="p-4 font-black text-green-600">$${(h.totalVentas || 0).toLocaleString('es-AR')}</td>
             <td class="p-4 font-black text-red-600">$${(h.totalGastos || 0).toLocaleString('es-AR')}</td>
-            <td class="p-4 text-right"><span class="text-[10px] bg-slate-100 px-3 py-1 rounded-full font-black text-slate-400 uppercase">Archivado</span></td>
+            <td class="p-4 text-right"><button onclick="verDetalleSemana('${h.id}')" class="bg-blue-50 text-blue-700 px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-blue-100 transition whitespace-nowrap">Ver detalle</button></td>
         </tr>
     `).join('') || '<tr><td colspan="5" class="p-12 text-center text-slate-300 italic">No hay registros históricos.</td></tr>';
+};
+
+const escapar = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+window.verDetalleSemana = function(id) {
+    const h = historial.find(x => x.id === id);
+    if (!h) return;
+    const ventas = h.totalVentas || 0;
+    const gastos = h.totalGastos || 0;
+
+    const filasGastos = (h.detalleGastos || []).map(g => `
+        <li class="py-3">
+            <div class="flex justify-between gap-3">
+                <span class="font-bold text-slate-700">${escapar(g.proveedor)}</span>
+                <span class="font-black text-red-600">${pesos(g.pagadoSemana)}</span>
+            </div>
+            <p class="text-xs text-slate-500">${escapar(g.tipo)}${g.detalle ? ': ' + escapar(g.detalle) : ''}</p>
+            <p class="text-xs text-slate-400">Boleta de ${pesos(g.monto)}, vence ${formatDateForDisplay(g.vencimiento)}. ${g.resta > 0 ? `<b class="text-orange-600">Pago parcial, resta ${pesos(g.resta)}</b>` : '<b class="text-green-600">Pagada</b>'}</p>
+            ${g.pagos.map(p => `<p class="text-xs text-slate-400">Pago del ${formatDateForDisplay(p.fecha)}: ${pesos(p.monto)}</p>`).join('')}
+        </li>`).join('');
+
+    const filasVentas = (h.detalleVentas || []).map(v => `
+        <li class="py-2 flex justify-between">
+            <span class="text-slate-600">${formatDateForDisplay(v.fecha)}</span>
+            <span class="font-bold text-green-600">${pesos(v.monto)}</span>
+        </li>`).join('');
+
+    const lista = filas => filas ? `<ul class="divide-y divide-slate-100">${filas}</ul>` : '<p class="text-sm text-slate-400 py-2">Sin movimientos.</p>';
+
+    document.getElementById('detalle-semana-titulo').innerText = h.periodo;
+    document.getElementById('detalle-semana-cuerpo').innerHTML = `
+        <dl class="space-y-1 text-sm mb-5 bg-slate-50 p-3 rounded-lg">
+            <div class="flex justify-between"><dt>Ventas</dt><dd class="font-bold text-green-600">${pesos(ventas)}</dd></div>
+            <div class="flex justify-between"><dt>Gastos pagados</dt><dd class="font-bold text-red-600">${pesos(gastos)}</dd></div>
+            <div class="flex justify-between border-t pt-1"><dt class="font-bold">Ventas menos gastos</dt><dd class="font-black">${pesos(redondear(ventas - gastos))}</dd></div>
+        </dl>
+        ${h.detalleGastos
+            ? `<h3 class="font-bold text-slate-700">Gastos</h3>${lista(filasGastos)}
+               <h3 class="font-bold text-slate-700 mt-5">Ventas</h3>${lista(filasVentas)}`
+            : '<p class="text-sm text-slate-500">Esta semana se cerró antes de que se guardara el detalle. Solo quedaron los totales.</p>'}`;
+    document.getElementById('modal-detalle-semana').classList.remove('hidden');
 };
 
 window.borrarHistorialCompleto = async function() {
